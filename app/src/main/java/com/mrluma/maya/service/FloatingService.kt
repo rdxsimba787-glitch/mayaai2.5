@@ -21,9 +21,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.datastore.preferences.core.Preferences
@@ -48,7 +50,7 @@ import kotlinx.coroutines.flow.first
 class FloatingService : Service() {
     private lateinit var wm: WindowManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var bubble: TextView? = null
+    private var bubble: ImageView? = null
     private var panel: LinearLayout? = null
     private var status: TextView? = null
     private var confirmBox: LinearLayout? = null
@@ -59,6 +61,7 @@ class FloatingService : Service() {
     private var wakeEngine: WakeWordEngine? = null
     private var activeVoiceJob: Job? = null
     private var lastNotificationStatus = ""
+    private var serviceStartMs = System.currentTimeMillis()
     private var cpuWakeLock: PowerManager.WakeLock? = null
     private val binder = LocalBinder()
 
@@ -155,12 +158,18 @@ class FloatingService : Service() {
         }
     }
 
+    private fun activeModuleCount(): Int {
+        val p = last
+        var count = 0
+        if (p?.gb("global_voice_on", false) == true || wakeEngine?.isRunning() == true) count++
+        if (p?.gb("float_on", false) == true || bubble != null) count++
+        if (p?.gb("glow_on", false) == true) count++
+        if (MayaAccessibilityService.instance != null) count++
+        if (NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)) count++
+        return count.coerceAtLeast(1)
+    }
+
     private fun buildNotification(statusText: String): Notification {
-        val stopListen = PendingIntent.getService(
-            this, 10,
-            Intent(this, FloatingService::class.java).setAction(ACTION_STOP_LISTENING),
-            PendingIntent.FLAG_IMMUTABLE
-        )
         val speakNow = PendingIntent.getService(
             this, 11,
             Intent(this, FloatingService::class.java).setAction(ACTION_SPEAK_NOW),
@@ -176,22 +185,28 @@ class FloatingService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
         )
+        val modules = activeModuleCount()
+        val bodyText = "Running. $modules background module(s) active."
         return NotificationCompat.Builder(this, "maya_bg")
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("MAYA AI Global Assistant")
-            .setContentText(statusText)
+            .setContentTitle("MAYA background service")
+            .setContentText(bodyText)
+            .setSubText(statusText.take(44))
+            .setWhen(serviceStartMs)
+            .setUsesChronometer(true)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
-            .addAction(0, "Speak", speakNow)
-            .addAction(0, "Stop Listening", stopListen)
-            .addAction(0, "Stop", stopAll)
+            .addAction(0, "STOP", stopAll)
+            .addAction(0, "SPEAK", speakNow)
             .build()
     }
 
     private fun updateNotification(statusText: String) {
-        if (!running || statusText == lastNotificationStatus) return
-        lastNotificationStatus = statusText
+        val modules = activeModuleCount()
+        val key = "$modules|$statusText"
+        if (!running || key == lastNotificationStatus) return
+        lastNotificationStatus = key
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(4200, buildNotification(statusText))
     }
@@ -316,6 +331,7 @@ class FloatingService : Service() {
     private fun processSpokenText(spoken: String) {
         activeVoiceJob?.cancel()
         app.ai.cancelActiveStream()
+        app.clearPostSpeechAction()
         acquireWakeLock(3 * 60_000L)
         activeVoiceJob = scope.launch {
             val p = app.settings.flow.first()
@@ -341,15 +357,21 @@ class FloatingService : Service() {
                 }
             )
             if (reply.startsWith("⚠")) {
+                app.clearPostSpeechAction()
                 app.voice.state.value = VoiceManager.St.IDLE
                 status?.text = reply
                 wakeEngine?.resumeAfterSession()
             } else if (p.gb("auto_speak", true)) {
                 app.voice.setAllSegmentsQueuedCallback {
+                    app.consumePostSpeechAction()
                     wakeEngine?.resumeAfterSession()
                 }
             } else {
                 app.voice.state.value = VoiceManager.St.IDLE
+                if (app.hasPendingPostSpeechAction()) {
+                    delay(450L)
+                    app.consumePostSpeechAction()
+                }
                 wakeEngine?.resumeAfterSession()
             }
         }
@@ -364,24 +386,29 @@ class FloatingService : Service() {
             hidePanel()
             return
         }
-        val size = dp((56 * p.gf("float_size", 1f)).toInt())
+        val size = dp((58 * p.gf("float_size", 1f)).toInt())
         val dm = resources.displayMetrics
         bx = ((dm.widthPixels - size) * p.gf("float_x", 0.92f)).toInt()
         by = (dm.heightPixels * p.gf("float_y", 0.3f)).toInt()
+        val pad = dp(3)
         val v = BubbleView(this).apply {
-            text = "M"
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            textSize = 20f * p.gf("float_size", 1f)
-            typeface = Typeface.DEFAULT_BOLD
+            setImageResource(R.drawable.maya_voice_doll)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setPadding(pad, pad, pad, pad)
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setOval(0, 0, view.width, view.height)
+                }
+            }
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF8B35FF.toInt(), 0xFF269BFF.toInt())
+                intArrayOf(0xFF21113F.toInt(), 0xFF8B35FF.toInt())
             ).apply {
                 shape = GradientDrawable.OVAL
-                setStroke(dp(2), 0xFF00C8FF.toInt())
+                setStroke(dp(2), 0xFFFF5CE0.toInt())
             }
-            elevation = 14f
+            elevation = 16f
         }
         val lp = WindowManager.LayoutParams(
             size, size,
@@ -560,7 +587,7 @@ class FloatingService : Service() {
     }
 }
 
-private class BubbleView(ctx: Context) : TextView(ctx) {
+private class BubbleView(ctx: Context) : ImageView(ctx) {
     override fun performClick(): Boolean = super.performClick()
 }
 

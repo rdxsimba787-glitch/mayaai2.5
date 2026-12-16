@@ -154,12 +154,21 @@ class MayaAccessibilityService : AccessibilityService() {
 
     fun setTextOnFocusedNode(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-        if (isSensitiveNode(focused) || !focused.isEditable) return false
+        var target: AccessibilityNodeInfo? = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (target == null || isSensitiveNode(target) || !target.isEditable) {
+            target = null
+            walk(root) { n ->
+                if (target == null && !isSensitiveNode(n) && n.isVisibleToUser && n.isEditable) {
+                    target = n
+                }
+            }
+        }
+        val editable = target ?: return false
+        if (isSensitiveNode(editable) || !editable.isEditable) return false
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     fun scroll(forward: Boolean): Boolean {

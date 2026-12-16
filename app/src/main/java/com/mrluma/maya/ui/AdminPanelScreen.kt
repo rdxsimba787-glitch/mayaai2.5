@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -23,8 +24,11 @@ import kotlinx.coroutines.launch
 @Composable
 fun AdminPanelScreen(nav: NavController, vm: MayaVM) {
     val scope = rememberCoroutineScope()
-    val user by vm.currentUser.collectAsState()
+    val adminUnlocked by vm.isAdminUnlocked.collectAsState()
     val cfg by vm.appConfig.collectAsState()
+
+    var passwordInput by remember { mutableStateOf("") }
+    var authError by remember { mutableStateOf<String?>(null) }
 
     var tab by remember { mutableStateOf("Dashboard") }
     var busy by remember { mutableStateOf(false) }
@@ -49,15 +53,37 @@ fun AdminPanelScreen(nav: NavController, vm: MayaVM) {
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (user.isVerifiedAdmin()) reloadAll()
+    LaunchedEffect(adminUnlocked) {
+        if (adminUnlocked) reloadAll()
     }
 
     Page(nav, "Admin Panel", "Licences, trials, updates & cloud config", Icons.Filled.AdminPanelSettings, Color(0xFFFF5CE0)) {
-        if (!user.isVerifiedAdmin()) {
-            MCard("Restricted Access") {
-                Body("Sign in with the verified Admin Google account to manage MAYA AI cloud settings and licences.")
-                PBtn("Open Google & Licence Screen", { nav.navigate("activate") }, Modifier.fillMaxWidth(), filled = true)
+        if (!adminUnlocked) {
+            MCard("Admin Verification") {
+                Body("Enter the Admin password to unlock full control of MAYA AI.")
+                MField(
+                    value = passwordInput,
+                    onChange = { passwordInput = it; authError = null },
+                    label = "Admin Password",
+                    modifier = Modifier.fillMaxWidth().testTag("admin_password_input"),
+                    password = true
+                )
+                authError?.let { err ->
+                    Text(err, color = Red, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+                PBtn(
+                    "Unlock Admin Panel",
+                    {
+                        if (vm.unlockAdmin(passwordInput)) {
+                            passwordInput = ""
+                            authError = null
+                        } else {
+                            authError = "Incorrect password."
+                        }
+                    },
+                    Modifier.fillMaxWidth().testTag("admin_unlock_btn"),
+                    filled = true
+                )
             }
             return@Page
         }
@@ -81,6 +107,7 @@ fun AdminPanelScreen(nav: NavController, vm: MayaVM) {
             listOf("Dashboard", "Licences", "Trials", "Settings", "Updates").forEach { name ->
                 PBtn(name, { tab = name }, filled = tab == name)
             }
+            PBtn("Lock", { vm.lockAdmin() }, color = Red)
         }
 
         when (tab) {

@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import com.mrluma.maya.data.*
 import com.mrluma.maya.tools.PendingAction
 import com.mrluma.maya.voice.VoiceManager
@@ -38,8 +40,34 @@ class MayaApp : Application() {
     /** Pending sensitive action awaiting explicit user confirmation (Call, Message, Accessibility Click). */
     val pendingAction = MutableStateFlow<PendingAction?>(null)
 
+    /** Conversational App Builder state ("আমাকে একটি অ্যাপ বানিয়ে দাও" -> awaiting user's app description). */
+    val awaitingAppDescription = MutableStateFlow(false)
+    val lastGeneratedAppFolder = MutableStateFlow("")
+
     /** Navigation requests triggered by voice/action engine. */
     val navRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
+
+    /** Deferred UI/app-launch action executed immediately AFTER MAYA finishes speaking. */
+    @Volatile
+    private var pendingPostSpeechAction: (() -> Unit)? = null
+
+    fun scheduleAfterSpeech(action: () -> Unit) {
+        pendingPostSpeechAction = action
+    }
+
+    fun hasPendingPostSpeechAction(): Boolean = pendingPostSpeechAction != null
+
+    fun clearPostSpeechAction() {
+        pendingPostSpeechAction = null
+    }
+
+    fun consumePostSpeechAction() {
+        val act = pendingPostSpeechAction ?: return
+        pendingPostSpeechAction = null
+        Handler(Looper.getMainLooper()).post {
+            runCatching { act() }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()

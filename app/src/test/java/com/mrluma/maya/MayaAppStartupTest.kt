@@ -43,8 +43,9 @@ class MayaAppStartupTest {
         // Account & Subscription
         openFromMenuAndVerify("menu_profile", "Your name and how MAYA calls things")
         openFromMenuAndVerify("menu_subscription", "Unlock unlimited MAYA AI voice & chat")
-        openFromMenuAndVerify("menu_activate", "Sign in with Google & activate Premium")
+        openFromMenuAndVerify("menu_activate", "Log in or Sign up & activate Premium")
         openFromMenuAndVerify("menu_people", "Contacts MAYA can message for you")
+        composeRule.onNodeWithTag("menu_admin").performScrollTo().assertIsDisplayed()
 
         // Assistant & Chat (including opening a new chat backed by Room DB)
         composeRule.onNodeWithTag("menu_chats").performScrollTo().performClick()

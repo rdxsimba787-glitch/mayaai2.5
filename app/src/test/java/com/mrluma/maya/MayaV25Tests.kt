@@ -148,10 +148,21 @@ class MayaV25Tests {
     }
 
     @Test
-    fun premiumPlansAndAdminEmailMatchSpecification() {
-        assertEquals("arsohanvai123@gmail.com", ADMIN_EMAIL)
+    fun premiumPlansAndAdminAuthSecurityWorkCorrectly() {
         assertEquals(4, PREMIUM_PLANS.size)
         assertEquals(listOf("৳100", "৳250", "৳580", "৳899"), PREMIUM_PLANS.map { it.priceBdt })
+
+        val secretParts = listOf("GamerX", "92", "!!!")
+        assertTrue(AuthSecurity.verifyAdminPassword(secretParts.joinToString("")))
+        assertFalse(AuthSecurity.verifyAdminPassword("wrong_password"))
+        assertFalse(AuthSecurity.verifyAdminPassword(""))
+
+        val salt = AuthSecurity.generateSaltHex()
+        val hash = AuthSecurity.hashPassword("MyPass123", salt)
+        assertTrue(AuthSecurity.verifyUserPassword("MyPass123", salt, hash))
+        assertFalse(AuthSecurity.verifyUserPassword("WrongPass", salt, hash))
+        assertNotNull(AuthSecurity.validateSignUpInput("ab", "bad", "123"))
+        assertNull(AuthSecurity.validateSignUpInput("sohan_01", "sohan@example.com", "pass123"))
     }
 
     @Test
@@ -164,5 +175,74 @@ class MayaV25Tests {
         assertEquals("Shirin - Bold and Assured", cfg.elevenLabsVoiceName)
         assertEquals("sk_admin_test", com.mrluma.maya.voice.ElevenLabsTts.resolveApiKey(null, " sk_admin_test "))
         assertEquals("", com.mrluma.maya.voice.ElevenLabsTts.resolveApiKey(null, "ELEVENLABS_API_KEY_DEFAULT_VALUE"))
+    }
+
+    @Test
+    fun actionEngineParsesBanglaBanglishOpenAppCommands() {
+        assertEquals("youtube", com.mrluma.maya.tools.ActionEngine.extractOpenAppQuery("আমাকে youtube ওপেন করে দেও"))
+        assertEquals("ইউটিউব", com.mrluma.maya.tools.ActionEngine.extractOpenAppQuery("আমাকে ইউটিউব ওপেন করে দাও"))
+        assertEquals("ইউটিউব", com.mrluma.maya.tools.ActionEngine.extractOpenAppQuery("ইউটিউব খুলে দাও"))
+        assertEquals("youtube", com.mrluma.maya.tools.ActionEngine.extractOpenAppQuery("youtube open kore dao"))
+        assertEquals("WhatsApp", com.mrluma.maya.tools.ActionEngine.extractOpenAppQuery("Open WhatsApp"))
+    }
+
+    @Test
+    fun actionEngineParsesScreenScanAndScreenTypingWithoutBreakingCreativeWriting() {
+        assertTrue(com.mrluma.maya.tools.ActionEngine.isScreenScanIntent("আমার scan দেখো"))
+        assertTrue(com.mrluma.maya.tools.ActionEngine.isScreenScanIntent("স্ক্রিন দেখো"))
+        assertTrue(com.mrluma.maya.tools.ActionEngine.isScreenScanIntent("what is on my screen"))
+        assertFalse(com.mrluma.maya.tools.ActionEngine.isScreenScanIntent("স্ক্রিনে লিখে দাও হ্যালো"))
+
+        assertEquals("আমি এখন আসছি", com.mrluma.maya.tools.ActionEngine.extractWriteOnScreenText("বক্সে লিখে দাও আমি এখন আসছি"))
+        assertEquals("হ্যালো বন্ধু", com.mrluma.maya.tools.ActionEngine.extractWriteOnScreenText("টাইপ করো হ্যালো বন্ধু"))
+        assertNull(com.mrluma.maya.tools.ActionEngine.extractWriteOnScreenText("একটা সুন্দর কবিতা লিখে দাও"))
+        assertNull(com.mrluma.maya.tools.ActionEngine.extractWriteOnScreenText("আমার কিছু সাজ দিয়ে দাও"))
+    }
+
+    @Test
+    fun actionEngineParsesBanglaCallMessageAndConfirmations() {
+        assertEquals("রাহাত", com.mrluma.maya.tools.ActionEngine.extractCallQuery("আমাকে রাহাত কে কল দিয়ে দাও"))
+        assertEquals("আম্মু", com.mrluma.maya.tools.ActionEngine.extractCallQuery("আম্মুকে ফোন করো"))
+        assertEquals("Rahat", com.mrluma.maya.tools.ActionEngine.extractCallQuery("Call Rahat"))
+
+        val wa = com.mrluma.maya.tools.ActionEngine.extractMessageCommand("রাহাত কে হোয়াটসঅ্যাপে মেসেজ দাও আমি আসছি")
+        assertNotNull(wa)
+        assertEquals("রাহাত", wa?.who)
+        assertEquals("com.whatsapp", wa?.pkg)
+        assertEquals("আমি আসছি", wa?.text)
+
+        val tg = com.mrluma.maya.tools.ActionEngine.extractMessageCommand("Nila কে টেলিগ্রামে মেসেজ দাও কেমন আছো")
+        assertNotNull(tg)
+        assertEquals("org.telegram.messenger", tg?.pkg)
+        assertEquals("কেমন আছো", tg?.text)
+
+        val missingBody = com.mrluma.maya.tools.ActionEngine.extractMessageCommand("রাহাতকে মেসেজ দাও")
+        assertNotNull(missingBody)
+        assertEquals("রাহাত", missingBody?.who)
+        assertNull(missingBody?.text)
+
+        assertTrue(com.mrluma.maya.tools.ActionEngine.isYes("হ্যাঁ করে দাও"))
+        assertTrue(com.mrluma.maya.tools.ActionEngine.isYes("দাও"))
+        assertTrue(com.mrluma.maya.tools.ActionEngine.isNo("না থাক"))
+    }
+
+    @Test
+    fun actionEngineParsesAppBuilderApkOpenAndVariesReplies() {
+        assertTrue(com.mrluma.maya.tools.ActionEngine.isBuildAppIntent("আমাকে একটি অ্যাপ বানিয়ে দাও"))
+        assertTrue(com.mrluma.maya.tools.ActionEngine.isBuildAppIntent("একটা নতুন অ্যাপ তৈরি করো"))
+        assertTrue(com.mrluma.maya.tools.ActionEngine.isBuildAppIntent("make me an app"))
+        assertNull(com.mrluma.maya.tools.ActionEngine.extractInlineAppDescription("আমাকে একটি অ্যাপ বানিয়ে দাও"))
+        assertNotNull(com.mrluma.maya.tools.ActionEngine.extractInlineAppDescription("আমাকে একটি ডেইলি ক্যালকুলেটর ও নোট অ্যাপ বানিয়ে দাও"))
+        assertFalse(com.mrluma.maya.tools.ActionEngine.isBuildAppIntent("ইউটিউব অ্যাপ ওপেন করো"))
+
+        assertTrue(com.mrluma.maya.tools.ActionEngine.isOpenBuiltApkIntent("আমার ওই এপিকেটা ডাউনলোড বাটনে খুলে দাও"))
+        assertTrue(com.mrluma.maya.tools.ActionEngine.isOpenBuiltApkIntent("apk টা খুলে দাও"))
+        assertTrue(com.mrluma.maya.tools.ActionEngine.isOpenBuiltApkIntent("open built apk"))
+        assertFalse(com.mrluma.maya.tools.ActionEngine.isOpenBuiltApkIntent("ইউটিউব খুলে দাও"))
+
+        val variants = listOf("variant A", "variant B", "variant C")
+        val first = com.mrluma.maya.tools.ActionEngine.pickReply("test_variety", variants)
+        val second = com.mrluma.maya.tools.ActionEngine.pickReply("test_variety", variants)
+        assertNotEquals(first, second)
     }
 }

@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
-import androidx.credentials.CredentialManager
 import androidx.navigation.NavController
 import com.mrluma.maya.data.*
 import kotlinx.coroutines.launch
@@ -61,11 +60,11 @@ private fun openSupportUrl(ctx: Context, url: String, message: String, isWhatsAp
 
 fun launchApkInstall(ctx: Context, apkFile: File): Boolean {
     if (!apkFile.exists()) {
-        toast(ctx, "Downloaded APK file is missing. Please download again.")
+        toast(ctx, "APK file is missing.")
         return false
     }
     if (!ctx.packageManager.canRequestPackageInstalls()) {
-        toast(ctx, "Allow 'Install unknown apps' for MAYA AI, then tap Install Now.")
+        toast(ctx, "Allow 'Install unknown apps' for MAYA AI, then tap Install.")
         val settingsIntent = Intent(
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             Uri.parse("package:${ctx.packageName}")
@@ -82,7 +81,7 @@ fun launchApkInstall(ctx: Context, apkFile: File): Boolean {
         ctx.startActivity(installIntent)
         true
     }.getOrElse { e ->
-        toast(ctx, "Could not launch installer: ${e.message}")
+        toast(ctx, "Could not open APK installer: ${e.message}")
         false
     }
 }
@@ -95,7 +94,7 @@ fun SubscriptionScreen(nav: NavController, vm: MayaVM) {
     val access by vm.accessState.collectAsState()
     val trialSec by vm.trialRemainingSec.collectAsState()
     val cfg by vm.appConfig.collectAsState()
-    val user by vm.currentUser.collectAsState()
+    val acct by vm.userAccount.collectAsState()
     val checking by vm.checkingAccess.collectAsState()
 
     var selectedPlan by remember { mutableStateOf<PlanOption?>(null) }
@@ -106,7 +105,6 @@ fun SubscriptionScreen(nav: NavController, vm: MayaVM) {
     }
 
     Page(nav, "Premium & Trial", "Unlock unlimited MAYA AI voice & chat", Icons.Filled.WorkspacePremium, MayaElectricPurple) {
-        // Current Access Status Banner
         MCard("Your Access Status") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
@@ -144,7 +142,7 @@ fun SubscriptionScreen(nav: NavController, vm: MayaVM) {
                         fontWeight = FontWeight.Bold
                     )
                     when (val st = access) {
-                        is AccessState.PremiumActive -> Body("Expires: ${fmtDate(st.expiresAtMs)} · Linked: ${st.email}", Green)
+                        is AccessState.PremiumActive -> Body("Expires: ${fmtDate(st.expiresAtMs)} · Account: ${st.email}", Green)
                         is AccessState.TrialActive -> Body("Trial is verified by server clock. Your chats, memory, and settings stay saved after expiry.")
                         is AccessState.Locked -> Body(st.reason, Gold)
                         AccessState.Unverified -> Body("Verifying status with server…")
@@ -159,7 +157,7 @@ fun SubscriptionScreen(nav: NavController, vm: MayaVM) {
                     enabled = !checking
                 )
                 PBtn(
-                    if (user == null) "Activate Key" else "Licence & Account",
+                    if (acct == null) "Log In / Activate" else "Account & Licence",
                     { nav.navigate("activate") },
                     Modifier.weight(1f).testTag("open_activate_screen"),
                     filled = true
@@ -167,7 +165,6 @@ fun SubscriptionScreen(nav: NavController, vm: MayaVM) {
             }
         }
 
-        // Premium Plans List
         MCard("Premium Licence Plans") {
             Body("Choose a plan below to purchase your MAYA AI Premium Licence key:")
             PREMIUM_PLANS.forEach { plan ->
@@ -225,7 +222,6 @@ fun SubscriptionScreen(nav: NavController, vm: MayaVM) {
             )
         }
 
-        // Auto Payment Preview Card
         MCard("Payment Methods") {
             Body(cfg.paymentInstructions)
             Row(
@@ -253,7 +249,8 @@ fun SubscriptionScreen(nav: NavController, vm: MayaVM) {
             append("Hello Mr Luma! I want to buy MAYA AI Premium.\n")
             append("Plan: ${plan.name} (${plan.durationLabel})\n")
             append("Price: ${plan.priceBdt}")
-            user?.email?.takeIf { it.isNotBlank() }?.let { append("\nGoogle Email: $it") }
+            acct?.username?.takeIf { it.isNotBlank() }?.let { append("\nUsername: $it") }
+            acct?.email?.takeIf { it.isNotBlank() }?.let { append("\nEmail: $it") }
         }
         Dialog(onDismissRequest = { showPaymentDialog = false }) {
             Column(
@@ -289,7 +286,7 @@ fun SubscriptionScreen(nav: NavController, vm: MayaVM) {
 
                 MCard("Auto Payment") {
                     Text("Auto Payment — Coming Soon", color = Gold, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Body("Automated instant gateway checkout is coming soon. After receiving your key from support, activate it with Google Login.")
+                    Body("Automated instant gateway checkout is coming soon. After receiving your key from support, log in and activate it with your account.")
                 }
 
                 PBtn(
@@ -317,114 +314,108 @@ fun ActivateLicenceScreen(nav: NavController, vm: MayaVM) {
     val p = LocalPal.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(ctx) { CredentialManager.create(ctx) }
-    val user by vm.currentUser.collectAsState()
     val acct by vm.userAccount.collectAsState()
     val access by vm.accessState.collectAsState()
+
+    var isSignUpMode by remember { mutableStateOf(false) }
+    var identifier by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
 
     var licenceKey by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var authBusy by remember { mutableStateOf(false) }
+    var authFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var feedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-    LaunchedEffect(Unit) {
-        if (user == null) {
-            attemptAutoSignIn(
-                context = ctx,
-                credentialManager = credentialManager,
-                onAuthSuccess = { u -> vm.onGoogleSignedIn(u) },
-                onUnauthenticated = {},
-                scope = scope
-            )
-        }
-    }
-
-    Page(nav, "Licence Activation", "Sign in with Google & activate Premium", Icons.Filled.VpnKey, MayaCyan) {
-        // Google Account Sign-In Card
-        MCard("Google Account") {
-            if (user == null) {
-                Body("Sign in with Google to bind your Premium Licence to your account and keep your subscription active even if you reinstall MAYA AI.")
-                PBtn(
-                    if (authBusy) "Signing in…" else "Sign in with Google",
-                    {
-                        authBusy = true
-                        feedback = null
-                        onGoogleSignInClicked(
-                            context = ctx,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = { u ->
-                                authBusy = false
-                                vm.onGoogleSignedIn(u)
-                                feedback = true to "Signed in as ${u.email}"
-                            },
-                            onAuthError = { msg ->
-                                authBusy = false
-                                feedback = false to msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = { authBusy = false }
-                        )
-                    },
-                    Modifier.fillMaxWidth().testTag("google_signin_btn"),
-                    enabled = !authBusy,
-                    filled = true
-                )
-            } else {
-                val u = user!!
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Filled.AccountCircle, contentDescription = null, tint = MayaCyan, modifier = Modifier.size(40.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(u.displayName?.ifBlank { "Google User" } ?: "Google User", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text(u.email ?: "", color = p.sub, fontSize = 13.sp)
-                    }
-                    if (u.isVerifiedAdmin()) {
-                        Text(
-                            "ADMIN",
-                            color = Color(0xFF060B22),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(MayaCyan)
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-                acct?.let { a ->
-                    val statusColor = if (a.subscriptionStatus == "PREMIUM" && a.premiumExpiresAtMs > vm.backend.currentServerNowMs()) Green else p.sub
-                    Body(
-                        if (a.subscriptionStatus == "PREMIUM" && a.premiumExpiresAtMs > 0L) {
-                            "Subscription: ${a.subscriptionStatus} (${a.activeLicenceName}) · Valid until ${fmtDate(a.premiumExpiresAtMs)}"
-                        } else {
-                            "Subscription: ${a.subscriptionStatus}"
-                        },
-                        statusColor
-                    )
-                }
+    Page(nav, "Account & Licence", "Log in or Sign up & activate Premium", Icons.Filled.VpnKey, MayaCyan) {
+        MCard("MAYA Account") {
+            if (acct == null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PBtn("Log In", { isSignUpMode = false; authFeedback = null }, Modifier.weight(1f).testTag("tab_login"), filled = !isSignUpMode)
+                    PBtn("Sign Up", { isSignUpMode = true; authFeedback = null }, Modifier.weight(1f).testTag("tab_signup"), filled = isSignUpMode)
+                }
+
+                if (isSignUpMode) {
+                    Body("Create an account with username, email & password to save and activate your Premium Licence.")
+                    MField(username, { username = it }, "Username", Modifier.fillMaxWidth().testTag("signup_username_input"))
+                    MField(email, { email = it }, "Email address", Modifier.fillMaxWidth().testTag("signup_email_input"))
+                    MField(password, { password = it }, "Password (min 6 chars)", Modifier.fillMaxWidth().testTag("signup_password_input"), password = !showPassword)
+                } else {
+                    Body("Log in with your username or email and password to activate or restore your Premium Licence.")
+                    MField(identifier, { identifier = it }, "Username or Email", Modifier.fillMaxWidth().testTag("login_identifier_input"))
+                    MField(password, { password = it }, "Password", Modifier.fillMaxWidth().testTag("login_password_input"), password = !showPassword)
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PBtn(if (showPassword) "Hide Password" else "Show Password", { showPassword = !showPassword })
                     PBtn(
-                        "Sign Out",
-                        {
-                            signOutGoogle(credentialManager, scope) {
-                                feedback = true to "Signed out."
+                        text = when {
+                            authBusy && isSignUpMode -> "Creating…"
+                            authBusy -> "Logging in…"
+                            isSignUpMode -> "Sign Up"
+                            else -> "Log In"
+                        },
+                        onClick = {
+                            authBusy = true
+                            authFeedback = null
+                            scope.launch {
+                                val res = if (isSignUpMode) {
+                                    vm.signUpUser(username, email, password)
+                                } else {
+                                    vm.loginUser(identifier, password)
+                                }
+                                res.onSuccess { u ->
+                                    password = ""
+                                    val msg = "Welcome, ${u.username.ifBlank { u.email }}!"
+                                    authFeedback = true to msg
+                                    toast(ctx, msg)
+                                }.onFailure { e ->
+                                    authFeedback = false to (e.message ?: "Authentication failed.")
+                                }
+                                authBusy = false
                             }
                         },
-                        Modifier.weight(1f).testTag("google_signout_btn"),
-                        color = Red
+                        modifier = Modifier.weight(1f).testTag("auth_submit_btn"),
+                        enabled = !authBusy,
+                        filled = true
                     )
-                    if (u.isVerifiedAdmin()) {
-                        PBtn(
-                            "Open Admin Panel",
-                            { nav.navigate("admin") },
-                            Modifier.weight(1f).testTag("open_admin_from_account"),
-                            filled = true
-                        )
+                }
+            } else {
+                val u = acct!!
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Filled.AccountCircle, contentDescription = null, tint = MayaCyan, modifier = Modifier.size(42.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(u.username.ifBlank { u.displayName.ifBlank { "MAYA User" } }, color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        if (u.email.isNotBlank()) Text(u.email, color = p.sub, fontSize = 13.sp)
                     }
                 }
+                val statusColor = if (u.subscriptionStatus == "PREMIUM" && u.premiumExpiresAtMs > vm.backend.currentServerNowMs()) Green else p.sub
+                Body(
+                    if (u.subscriptionStatus == "PREMIUM" && u.premiumExpiresAtMs > 0L) {
+                        "Subscription: ${u.subscriptionStatus} (${u.activeLicenceName}) · Valid until ${fmtDate(u.premiumExpiresAtMs)}"
+                    } else {
+                        "Subscription: ${u.subscriptionStatus}"
+                    },
+                    statusColor
+                )
+                PBtn(
+                    "Log Out",
+                    {
+                        vm.signOutUser()
+                        authFeedback = true to "Logged out."
+                    },
+                    Modifier.fillMaxWidth().testTag("user_logout_btn"),
+                    color = Red
+                )
+            }
+            authFeedback?.let { (ok, msg) ->
+                Text(msg, color = if (ok) Green else Red, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
         }
 
-        // Licence Key Entry Card
         MCard("Activate Licence Key") {
             Body("Paste the licence key sent by Mr Luma support after your payment:")
             MField(
@@ -436,8 +427,8 @@ fun ActivateLicenceScreen(nav: NavController, vm: MayaVM) {
             PBtn(
                 text = if (busy) "Activating…" else "Activate Licence",
                 onClick = {
-                    if (user == null) {
-                        feedback = false to "Please sign in with Google above first."
+                    if (acct == null) {
+                        feedback = false to "Please Log In or Sign Up above first."
                         return@PBtn
                     }
                     if (licenceKey.trim().length < 6) {
@@ -485,7 +476,6 @@ fun ForceUpdateScreen(update: AppUpdateInfo, vm: MayaVM) {
     val err by vm.updateError.collectAsState()
     val apkFile by vm.downloadedApkFile.collectAsState()
 
-    // Mandatory updates cannot be dismissed via system back button.
     BackHandler(enabled = true) {}
 
     Box(

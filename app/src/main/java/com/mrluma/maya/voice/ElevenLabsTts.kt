@@ -81,12 +81,16 @@ class ElevenLabsTts {
         }
         val effectiveVoiceId = voiceId.trim().ifBlank { DEFAULT_VOICE_ID }
         try {
-            val first = requestSpeech(apiKey, effectiveVoiceId, MODEL_FAST, text, speed, cacheDir)
+            val first = requestSpeech(apiKey, effectiveVoiceId, MODEL_FAST, text, speed, cacheDir, includeSpeed = true, streamEndpoint = true)
             if (first.isSuccess) return@withContext first
 
             // Fallback to eleven_multilingual_v2 if flash v2.5 fails on account/plan
-            val second = requestSpeech(apiKey, effectiveVoiceId, MODEL_MULTILINGUAL, text, speed, cacheDir)
+            val second = requestSpeech(apiKey, effectiveVoiceId, MODEL_MULTILINGUAL, text, speed, cacheDir, includeSpeed = true, streamEndpoint = true)
             if (second.isSuccess) return@withContext second
+
+            // Fallback without optional `speed` field and via standard TTS endpoint for maximum compatibility
+            val third = requestSpeech(apiKey, effectiveVoiceId, MODEL_MULTILINGUAL, text, speed, cacheDir, includeSpeed = false, streamEndpoint = false)
+            if (third.isSuccess) return@withContext third
             first
         } catch (e: CancellationException) {
             throw e
@@ -103,21 +107,29 @@ class ElevenLabsTts {
         modelId: String,
         text: String,
         speed: Float,
-        cacheDir: File
+        cacheDir: File,
+        includeSpeed: Boolean,
+        streamEndpoint: Boolean
     ): Result<File> {
         val voiceSettings = JSONObject()
             .put("stability", 0.55)
             .put("similarity_boost", 0.80)
             .put("style", 0.25)
             .put("use_speaker_boost", true)
-            .put("speed", speed.coerceIn(0.7f, 1.2f).toDouble())
+        if (includeSpeed) {
+            voiceSettings.put("speed", speed.coerceIn(0.7f, 1.2f).toDouble())
+        }
 
         val payload = JSONObject()
             .put("text", text)
             .put("model_id", modelId)
             .put("voice_settings", voiceSettings)
 
-        val url = "https://api.elevenlabs.io/v1/text-to-speech/$voiceId/stream?optimize_streaming_latency=3&output_format=mp3_44100_64"
+        val url = if (streamEndpoint) {
+            "https://api.elevenlabs.io/v1/text-to-speech/$voiceId/stream?optimize_streaming_latency=3&output_format=mp3_44100_64"
+        } else {
+            "https://api.elevenlabs.io/v1/text-to-speech/$voiceId?output_format=mp3_44100_64"
+        }
         val req = Request.Builder()
             .url(url)
             .post(payload.toString().toRequestBody("application/json".toMediaType()))

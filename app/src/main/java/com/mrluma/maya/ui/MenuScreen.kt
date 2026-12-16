@@ -22,23 +22,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.mrluma.maya.data.g
-import com.mrluma.maya.data.isVerifiedAdmin
 
 private data class MI(val title: String, val route: String, val icon: ImageVector, val tint: Color)
 
 @Composable
 private fun rememberMenuGroups(vm: MayaVM): List<Pair<String?, List<MI>>> {
-    val user by vm.currentUser.collectAsState()
-    val accountItems = buildList {
-        add(MI("Profile", "profile", Icons.Filled.Person, Color(0xFF4BA3FF)))
-        add(MI("Premium & Trial", "subscription", Icons.Filled.WorkspacePremium, MayaElectricPurple))
-        add(MI("Google & Licence Key", "activate", Icons.Filled.VpnKey, MayaCyan))
-        add(MI("Saved People", "people", Icons.Filled.Group, Color(0xFFB45CC8)))
-        if (user.isVerifiedAdmin()) {
-            add(MI("Admin Panel", "admin", Icons.Filled.AdminPanelSettings, Color(0xFFFF5CE0)))
-        }
+    val acct by vm.userAccount.collectAsState()
+    val adminUnlocked by vm.isAdminUnlocked.collectAsState()
+    val accountItems = remember(acct?.uid, adminUnlocked) {
+        listOf(
+            MI("Profile", "profile", Icons.Filled.Person, Color(0xFF4BA3FF)),
+            MI("Premium & Trial", "subscription", Icons.Filled.WorkspacePremium, MayaElectricPurple),
+            MI("Account & Licence Key", "activate", Icons.Filled.VpnKey, MayaCyan),
+            MI("Saved People", "people", Icons.Filled.Group, Color(0xFFB45CC8)),
+            MI("Admin", "admin", Icons.Filled.AdminPanelSettings, Color(0xFFFF5CE0))
+        )
     }
-    return remember(user?.uid, user?.isEmailVerified) {
+    return remember(accountItems) {
         listOf(
             null to accountItems,
             "ASSISTANT" to listOf(
@@ -96,7 +96,12 @@ fun MayaMenuDrawerPanel(
     val prefs by vm.prefs.collectAsState()
     val access by vm.accessState.collectAsState()
     val trialSec by vm.trialRemainingSec.collectAsState()
+    val adminUnlocked by vm.isAdminUnlocked.collectAsState()
     val groups = rememberMenuGroups(vm)
+
+    var showAdminPrompt by remember { mutableStateOf(false) }
+    var adminPassInput by remember { mutableStateOf("") }
+    var adminPassErr by remember { mutableStateOf<String?>(null) }
 
     val drawerShape = RoundedCornerShape(26.dp)
     val cardShape = RoundedCornerShape(22.dp)
@@ -178,7 +183,13 @@ fun MayaMenuDrawerPanel(
                             .testTag("menu_${m.route}")
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
-                                nav.navigate(m.route)
+                                if (m.route == "admin" && !adminUnlocked) {
+                                    adminPassInput = ""
+                                    adminPassErr = null
+                                    showAdminPrompt = true
+                                } else {
+                                    nav.navigate(m.route)
+                                }
                             }
                             .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -246,6 +257,49 @@ fun MayaMenuDrawerPanel(
                 Text("Close", color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
+    }
+
+    if (showAdminPrompt) {
+        AlertDialog(
+            onDismissRequest = { showAdminPrompt = false },
+            containerColor = p.card2,
+            title = { Text("Admin Access", color = p.text) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Body("Enter the Admin password to open Admin Controls.")
+                    MField(
+                        value = adminPassInput,
+                        onChange = { adminPassInput = it; adminPassErr = null },
+                        label = "Admin Password",
+                        modifier = Modifier.fillMaxWidth().testTag("menu_admin_password_input"),
+                        password = true
+                    )
+                    adminPassErr?.let { err ->
+                        Text(err, color = Red, fontSize = 13.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (vm.unlockAdmin(adminPassInput)) {
+                            adminPassInput = ""
+                            adminPassErr = null
+                            showAdminPrompt = false
+                            nav.navigate("admin")
+                        } else {
+                            adminPassErr = "Incorrect password."
+                        }
+                    },
+                    modifier = Modifier.testTag("menu_admin_unlock_btn")
+                ) { Text("Unlock", color = MayaCyan) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAdminPrompt = false; adminPassInput = "" }) {
+                    Text("Cancel", color = p.sub)
+                }
+            }
+        )
     }
 }
 

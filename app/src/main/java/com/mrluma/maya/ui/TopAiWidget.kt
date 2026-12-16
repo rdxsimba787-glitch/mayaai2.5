@@ -25,12 +25,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.mrluma.maya.R
 import com.mrluma.maya.data.AccessState
 import com.mrluma.maya.voice.VoiceManager
 import kotlin.math.PI
@@ -309,120 +312,45 @@ fun TopAiCapsuleWidget(
                 drawCircle(MayaCyan.copy(alpha = 1f - spAlpha * 0.4f), 1.1.dp.toPx(), Offset(size.width - 7.dp.toPx(), 7.dp.toPx()))
             }
 
-            // RIGHT: Original Cute 3D Chibi MAYA AI Mascot
-            Canvas(
+            // RIGHT: Custom MAYA AI Voice Doll Mascot
+            val dollScale = if (visualState == AiWidgetVisualState.SPEAKING) {
+                1f + 0.05f * abs(sin(fastPhase))
+            } else if (visualState == AiWidgetVisualState.LISTENING) {
+                1f + 0.06f * level.coerceIn(0f, 1f)
+            } else {
+                1f
+            }
+            Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(40.dp)
                     .offset(y = (if (visualState == AiWidgetVisualState.LISTENING) bob * (1f + level) else bob).dp)
+                    .scale(dollScale)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                if (visualState == AiWidgetVisualState.LISTENING) MayaCyan.copy(alpha = 0.35f)
+                                else PinkGlow.copy(alpha = 0.28f),
+                                Color(0x44120729)
+                            )
+                        )
+                    )
+                    .border(
+                        1.2.dp,
+                        if (visualState == AiWidgetVisualState.LISTENING) MayaCyan else PinkGlow.copy(alpha = 0.8f),
+                        CircleShape
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                drawCuteMayaMascot(visualState, phase, fastPhase, blinkClock)
+                Image(
+                    painter = painterResource(R.drawable.maya_voice_doll),
+                    contentDescription = "MAYA AI Voice Mascot",
+                    modifier = Modifier.fillMaxSize().padding(1.dp).clip(CircleShape),
+                    contentScale = ContentScale.Crop
+                )
             }
         }
     }
-}
-
-private fun DrawScope.drawCuteMayaMascot(
-    st: AiWidgetVisualState,
-    phase: Float,
-    fastPhase: Float,
-    blinkClock: Float
-) {
-    val w = size.width
-    val h = size.height
-    val cx = w * 0.52f
-    val cy = h * 0.44f
-
-    // Soft aura glow behind mascot
-    drawCircle(
-        brush = Brush.radialGradient(
-            listOf(
-                if (st == AiWidgetVisualState.LISTENING) MayaCyan.copy(alpha = 0.45f)
-                else PinkGlow.copy(alpha = 0.38f),
-                Color.Transparent
-            ),
-            center = Offset(cx, cy),
-            radius = (w * 0.52f).coerceAtLeast(1f)
-        ),
-        radius = w * 0.52f,
-        center = Offset(cx, cy)
-    )
-
-    // Back twin-tail lavender-purple hair
-    val hairBrush = Brush.verticalGradient(listOf(Color(0xFFF6C3FF), Color(0xFFC47BFF)))
-    drawOval(hairBrush, Offset(cx - w * 0.36f, cy - h * 0.1f), Size(w * 0.22f, h * 0.42f))
-    drawOval(hairBrush, Offset(cx + w * 0.14f, cy - h * 0.1f), Size(w * 0.22f, h * 0.42f))
-
-    // Cute tiny body / dress
-    val dressPath = Path().apply {
-        moveTo(cx - w * 0.16f, cy + h * 0.16f)
-        lineTo(cx + w * 0.16f, cy + h * 0.16f)
-        lineTo(cx + w * 0.24f, h * 0.94f)
-        lineTo(cx - w * 0.24f, h * 0.94f)
-        close()
-    }
-    drawPath(dressPath, Brush.verticalGradient(listOf(MayaElectricPurple, MayaNeonBlue)))
-
-    // Cute 3D round chibi head
-    val skin = Brush.radialGradient(
-        listOf(Color(0xFFFFEFE8), Color(0xFFFFD5C8)),
-        center = Offset(cx - w * 0.05f, cy - h * 0.06f),
-        radius = (w * 0.34f).coerceAtLeast(1f)
-    )
-    drawCircle(skin, radius = w * 0.27f, center = Offset(cx, cy))
-
-    // Hair bangs + pastel highlight
-    drawArc(
-        brush = hairBrush,
-        startAngle = 175f,
-        sweepAngle = 190f,
-        useCenter = true,
-        topLeft = Offset(cx - w * 0.29f, cy - h * 0.31f),
-        size = Size(w * 0.58f, h * 0.42f)
-    )
-
-    // Futuristic neon bow / headset accent on top right
-    drawOval(
-        color = PinkGlow,
-        topLeft = Offset(cx + w * 0.06f, cy - h * 0.33f),
-        size = Size(w * 0.17f, h * 0.11f)
-    )
-    drawCircle(
-        color = MayaCyan,
-        radius = w * 0.04f,
-        center = Offset(cx + w * 0.14f, cy - h * 0.27f)
-    )
-
-    // Mascot eyes + blush + smile
-    val eyeOpen = if (st == AiWidgetVisualState.IDLE && blinkClock > 0.92f) 0.2f else 1f
-    drawCircle(Color(0xFF3E187A), radius = w * 0.048f * eyeOpen.coerceAtLeast(0.35f), center = Offset(cx - w * 0.09f, cy + h * 0.02f))
-    drawCircle(Color(0xFF3E187A), radius = w * 0.048f * eyeOpen.coerceAtLeast(0.35f), center = Offset(cx + w * 0.09f, cy + h * 0.02f))
-    if (eyeOpen > 0.5f) {
-        drawCircle(Color.White, radius = w * 0.018f, center = Offset(cx - w * 0.105f, cy + h * 0.004f))
-        drawCircle(Color.White, radius = w * 0.018f, center = Offset(cx + w * 0.075f, cy + h * 0.004f))
-    }
-
-    drawCircle(SoftPink.copy(alpha = 0.5f), radius = w * 0.036f, center = Offset(cx - w * 0.14f, cy + h * 0.09f))
-    drawCircle(SoftPink.copy(alpha = 0.5f), radius = w * 0.036f, center = Offset(cx + w * 0.14f, cy + h * 0.09f))
-
-    if (st == AiWidgetVisualState.SPEAKING) {
-        val mh = w * (0.04f + 0.04f * abs(sin(fastPhase * 1.7f)))
-        drawOval(Color(0xFFD9407C), Offset(cx - w * 0.04f, cy + h * 0.10f), Size(w * 0.08f, mh))
-    } else {
-        drawArc(
-            color = Color(0xFFD9407C),
-            startAngle = 20f,
-            sweepAngle = 140f,
-            useCenter = false,
-            topLeft = Offset(cx - w * 0.045f, cy + h * 0.085f),
-            size = Size(w * 0.09f, w * 0.05f),
-            style = Stroke(1.3.dp.toPx())
-        )
-    }
-
-    // Floating tiny glowing sparkle near mascot
-    val spAlpha = 0.45f + 0.5f * abs(sin(phase + 1f))
-    drawCircle(MayaCyan.copy(alpha = spAlpha), radius = w * 0.032f, center = Offset(w * 0.14f, h * 0.18f))
-    drawCircle(PinkGlow.copy(alpha = spAlpha), radius = w * 0.028f, center = Offset(w * 0.88f, h * 0.25f))
 }
 
 /** Control sheet shown when tapping the Top Animated AI Widget. */

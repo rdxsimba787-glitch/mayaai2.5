@@ -22,7 +22,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -32,6 +34,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import com.mrluma.maya.R
 import com.mrluma.maya.data.*
 import com.mrluma.maya.voice.VoiceManager
 import kotlinx.coroutines.launch
@@ -232,13 +235,24 @@ fun ConversationScreen(nav: NavController, vm: MayaVM) {
     Page(nav, "Conversation", "Bangla, English & Banglish voice chat", Icons.Filled.Mic, Color(0xFF7C5CFF)) {
         MCard {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(96.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(p.card, p.card2))).border(3.dp, MayaCyan, CircleShape).clickable {
+                Box(Modifier.size(104.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(p.card, p.card2))).border(3.dp, if (st == VoiceManager.St.LISTENING) MayaCyan else Color(0xFFFF5CE0), CircleShape).clickable {
                     if (st == VoiceManager.St.IDLE && !hasPerm(ctx, Manifest.permission.RECORD_AUDIO)) perm.launch(Manifest.permission.RECORD_AUDIO) else vm.toggleMic()
                 }, contentAlignment = Alignment.Center) {
+                    Image(
+                        painterResource(R.drawable.maya_voice_doll),
+                        contentDescription = "Speak with MAYA AI",
+                        modifier = Modifier.fillMaxSize().padding(3.dp).clip(CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
                     when (st) {
-                        VoiceManager.St.THINKING -> CircularProgressIndicator(color = MayaCyan, modifier = Modifier.size(36.dp))
-                        VoiceManager.St.SPEAKING -> Icon(Icons.Filled.Stop, "Stop speaking", tint = Color.White, modifier = Modifier.size(44.dp))
-                        else -> Icon(Icons.Filled.Mic, "Speak", tint = Color.White, modifier = Modifier.size(44.dp))
+                        VoiceManager.St.THINKING -> CircularProgressIndicator(color = MayaCyan, modifier = Modifier.size(38.dp))
+                        VoiceManager.St.SPEAKING -> Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).clip(RoundedCornerShape(50)).background(Color(0xCCFF3050)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("STOP", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        VoiceManager.St.LISTENING -> Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).clip(RoundedCornerShape(50)).background(Color(0xCC00C8FF)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("MIC", color = Color(0xFF060B22), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        VoiceManager.St.IDLE -> Unit
                     }
                 }
                 Waveform(level, st == VoiceManager.St.LISTENING || st == VoiceManager.St.SPEAKING, p.accent, Modifier.fillMaxWidth().height(40.dp))

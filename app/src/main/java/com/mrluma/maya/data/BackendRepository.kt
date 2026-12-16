@@ -8,9 +8,7 @@ import android.os.Build
 import android.provider.OpenableColumns
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
-import com.google.firebase.Timestamp
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.firestore
@@ -221,16 +219,13 @@ class BackendRepository(
 
         return@withContext try {
             val db = Firebase.firestore
-            val user = Firebase.auth.currentUser
-            if (user != null) {
-                val acct = syncOrFetchUserAccount(user).getOrNull()
-                if (acct != null && acct.subscriptionStatus == "PREMIUM" && acct.premiumExpiresAtMs > currentServerNowMs()) {
-                    return@withContext AccessState.PremiumActive(
-                        expiresAtMs = acct.premiumExpiresAtMs,
-                        email = acct.email,
-                        licenceName = acct.activeLicenceName
-                    )
-                }
+            val acct = refreshCurrentAccount().getOrNull() ?: cachedCurrentAccount()
+            if (acct != null && acct.subscriptionStatus == "PREMIUM" && acct.premiumExpiresAtMs > currentServerNowMs()) {
+                return@withContext AccessState.PremiumActive(
+                    expiresAtMs = acct.premiumExpiresAtMs,
+                    email = acct.email.ifBlank { acct.username },
+                    licenceName = acct.activeLicenceName
+                )
             }
 
             val cfg = fetchAppConfig().getOrDefault(AppConfig())
@@ -252,7 +247,7 @@ class BackendRepository(
                 ref.set(
                     mapOf(
                         "installId" to id,
-                        "accountUid" to (user?.uid.orEmpty()),
+                        "accountUid" to (acct?.uid.orEmpty()),
                         "status" to "ACTIVE",
                         "trialStart" to FieldValue.serverTimestamp(),
                         "durationMinutes" to cfg.defaultTrialMinutes,
@@ -287,45 +282,152 @@ class BackendRepository(
         }
     }
 
-    suspend fun syncOrFetchUserAccount(user: FirebaseUser): Result<UserAccount> = withContext(Dispatchers.IO) {
+    fun cachedCurrentAccount(): UserAccount? {
+        val uid = localPrefs.getString("user_uid", "").orEmpty().trim()
+        if (uid.isBlank()) return null
+        return UserAccount(
+            uid = uid,
+            username = localPrefs.getString("user_username", "").orEmpty(),
+            email = localPrefs.getString("user_email", "").orEmpty(),
+            displayName = localPrefs.getString("user_display_name", "").orEmpty(),
+            subscriptionStatus = localPrefs.getString("user_sub_status", "FREE").orEmpty().ifBlank { "FREE" },
+            activeLicenceId = localPrefs.getString("user_lic_id", "").orEmpty(),
+            activeLicenceName = localPrefs.getString("user_lic_name", "").orEmpty(),
+            premiumExpiresAtMs = localPrefs.getLong("user_prem_exp", 0L)
+        )
+    }
+
+    private fun saveSessionLocally(acct: UserAccount?) {
+        val ed = localPrefs.edit()
+        if (acct == null || acct.uid.isBlank()) {
+            ed.remove("user_uid")
+                .remove("user_username")
+                .remove("user_email")
+                .remove("user_display_name")
+                .remove("user_sub_status")
+                .remove("user_lic_id")
+                .remove("user_lic_name")
+                .remove("user_prem_exp")
+        } else {
+            ed.putString("user_uid", acct.uid)
+                .putString("user_username", acct.username)
+                .putString("user_email", acct.email)
+                .putString("user_display_name", acct.displayName)
+                .putString("user_sub_status", acct.subscriptionStatus)
+                .putString("user_lic_id", acct.activeLicenceId)
+                .putString("user_lic_name", acct.activeLicenceName)
+                .putLong("user_prem_exp", acct.premiumExpiresAtMs)
+        }
+        ed.apply()
+    }
+
+    fun signOutUser() {
+        saveSessionLocally(null)
+    }
+
+    private fun docToUserAccount(d: DocumentSnapshot): UserAccount = UserAccount(
+        uid = d.getString("uid").orEmpty().ifBlank { d.id },
+        username = d.getString("username").orEmpty(),
+        email = d.getString("email").orEmpty(),
+        displayName = d.getString("displayName").orEmpty().ifBlank { d.getString("username").orEmpty() },
+        subscriptionStatus = d.getString("subscriptionStatus").orEmpty().ifBlank { "FREE" },
+        activeLicenceId = d.getString("activeLicenceId").orEmpty(),
+        activeLicenceName = d.getString("activeLicenceName").orEmpty(),
+        premiumExpiresAtMs = d.getLong("premiumExpiresAtMs") ?: 0L
+    )
+
+    suspend fun refreshCurrentAccount(): Result<UserAccount?> = withContext(Dispatchers.IO) {
+        val cached = cachedCurrentAccount() ?: return@withContext Result.success(null)
+        if (!isFirebaseReady()) return@withContext Result.success(cached)
+        runCatching {
+            val snap = Firebase.firestore.collection("users").document(cached.uid).get().await()
+            if (!snap.exists()) {
+                cached
+            } else {
+                val fresh = docToUserAccount(snap)
+                saveSessionLocally(fresh)
+                fresh
+            }
+        }
+    }
+
+    suspend fun signUpUser(username: String, email: String, password: String): Result<UserAccount> = withContext(Dispatchers.IO) {
+        val cleanUsername = username.trim()
+        val cleanEmail = email.trim()
+        val validationErr = AuthSecurity.validateSignUpInput(cleanUsername, cleanEmail, password)
+        if (validationErr != null) {
+            return@withContext Result.failure(IOException(validationErr))
+        }
         if (!isFirebaseReady()) {
             return@withContext Result.failure(IOException("Firebase is not configured."))
         }
+        val uLower = AuthSecurity.normalizeUsername(cleanUsername)
+        val eLower = AuthSecurity.normalizeEmail(cleanEmail)
         runCatching {
             val db = Firebase.firestore
-            val ref = db.collection("users").document(user.uid)
-            val snap = ref.get().await()
-            if (!snap.exists()) {
-                val acct = UserAccount(
-                    uid = user.uid,
-                    email = user.email.orEmpty(),
-                    displayName = user.displayName.orEmpty(),
-                    subscriptionStatus = "FREE"
+            val byEmail = db.collection("users").whereEqualTo("emailLower", eLower).limit(1).get().await()
+            if (!byEmail.isEmpty) throw IOException("An account with this email already exists. Please log in.")
+            val byUser = db.collection("users").whereEqualTo("usernameLower", uLower).limit(1).get().await()
+            if (!byUser.isEmpty) throw IOException("This username is already taken. Choose another one.")
+
+            val uid = AuthSecurity.generateUserId(eLower, uLower)
+            val salt = AuthSecurity.generateSaltHex()
+            val hash = AuthSecurity.hashPassword(password, salt)
+            val acct = UserAccount(
+                uid = uid,
+                username = cleanUsername,
+                email = cleanEmail,
+                displayName = cleanUsername,
+                subscriptionStatus = "FREE"
+            )
+            db.collection("users").document(uid).set(
+                mapOf(
+                    "uid" to uid,
+                    "username" to cleanUsername,
+                    "usernameLower" to uLower,
+                    "email" to cleanEmail,
+                    "emailLower" to eLower,
+                    "passwordSalt" to salt,
+                    "passwordHash" to hash,
+                    "displayName" to cleanUsername,
+                    "subscriptionStatus" to "FREE",
+                    "activeLicenceId" to "",
+                    "activeLicenceName" to "",
+                    "premiumExpiresAtMs" to 0L,
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
-                ref.set(
-                    mapOf(
-                        "uid" to acct.uid,
-                        "email" to acct.email,
-                        "displayName" to acct.displayName,
-                        "subscriptionStatus" to acct.subscriptionStatus,
-                        "activeLicenceId" to "",
-                        "activeLicenceName" to "",
-                        "premiumExpiresAtMs" to 0L,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-                acct
-            } else {
-                UserAccount(
-                    uid = user.uid,
-                    email = snap.getString("email").orEmpty().ifBlank { user.email.orEmpty() },
-                    displayName = snap.getString("displayName").orEmpty().ifBlank { user.displayName.orEmpty() },
-                    subscriptionStatus = snap.getString("subscriptionStatus").orEmpty().ifBlank { "FREE" },
-                    activeLicenceId = snap.getString("activeLicenceId").orEmpty(),
-                    activeLicenceName = snap.getString("activeLicenceName").orEmpty(),
-                    premiumExpiresAtMs = snap.getLong("premiumExpiresAtMs") ?: 0L
-                )
+            ).await()
+            saveSessionLocally(acct)
+            acct
+        }
+    }
+
+    suspend fun loginUser(identifier: String, password: String): Result<UserAccount> = withContext(Dispatchers.IO) {
+        val id = identifier.trim()
+        if (id.isBlank() || password.isBlank()) {
+            return@withContext Result.failure(IOException("Enter your username/email and password."))
+        }
+        if (!isFirebaseReady()) {
+            return@withContext Result.failure(IOException("Firebase is not configured."))
+        }
+        val normalized = id.lowercase(Locale.US)
+        runCatching {
+            val db = Firebase.firestore
+            val field = if (normalized.contains("@")) "emailLower" else "usernameLower"
+            var docs = db.collection("users").whereEqualTo(field, normalized).limit(1).get().await().documents
+            if (docs.isEmpty() && !normalized.contains("@")) {
+                docs = db.collection("users").whereEqualTo("emailLower", normalized).limit(1).get().await().documents
             }
+            val doc = docs.firstOrNull()
+                ?: throw IOException("Account not found. Check your username/email or Sign Up first.")
+            val salt = doc.getString("passwordSalt").orEmpty()
+            val expectedHash = doc.getString("passwordHash").orEmpty()
+            if (!AuthSecurity.verifyUserPassword(password, salt, expectedHash)) {
+                throw IOException("Incorrect password.")
+            }
+            val acct = docToUserAccount(doc)
+            saveSessionLocally(acct)
+            acct
         }
     }
 
@@ -333,8 +435,8 @@ class BackendRepository(
         if (!isFirebaseReady()) {
             return@withContext Result.failure(IOException("Firebase is not configured. Add app/google-services.json to activate licence keys."))
         }
-        val user = Firebase.auth.currentUser
-            ?: return@withContext Result.failure(IOException("Please sign in with Google first."))
+        val currentAcct = refreshCurrentAccount().getOrNull() ?: cachedCurrentAccount()
+            ?: return@withContext Result.failure(IOException("Please Log In or Sign Up first."))
         val normalizedHash = hashLicenceKey(rawKey)
         runCatching {
             val db = Firebase.firestore
@@ -350,11 +452,11 @@ class BackendRepository(
             val existingExpires = doc.getLong("expiresAtMs") ?: 0L
             val nowMs = currentServerNowMs()
 
-            val check = validateLicenceForUser(status, existingExpires, nowMs, currentUsers, maxUsers, boundUids, user.uid)
+            val check = validateLicenceForUser(status, existingExpires, nowMs, currentUsers, maxUsers, boundUids, currentAcct.uid)
             if (!check.allowed) throw IOException(check.reason)
 
             val newExpires = if (existingExpires > 0L) existingExpires else nowMs + durationDays * 86_400_000L
-            val newBound = if (check.alreadyBoundToUser) boundUids else (boundUids + user.uid)
+            val newBound = if (check.alreadyBoundToUser) boundUids else (boundUids + currentAcct.uid)
             val licenceName = doc.getString("licenceName").orEmpty().ifBlank { "Premium Licence" }
 
             doc.reference.update(
@@ -366,18 +468,16 @@ class BackendRepository(
                 )
             ).await()
 
-            val updatedUser = UserAccount(
-                uid = user.uid,
-                email = user.email.orEmpty(),
-                displayName = user.displayName.orEmpty(),
+            val updatedUser = currentAcct.copy(
                 subscriptionStatus = "PREMIUM",
                 activeLicenceId = doc.id,
                 activeLicenceName = licenceName,
                 premiumExpiresAtMs = newExpires
             )
-            db.collection("users").document(user.uid).set(
+            db.collection("users").document(currentAcct.uid).set(
                 mapOf(
                     "uid" to updatedUser.uid,
+                    "username" to updatedUser.username,
                     "email" to updatedUser.email,
                     "displayName" to updatedUser.displayName,
                     "subscriptionStatus" to "PREMIUM",
@@ -387,6 +487,7 @@ class BackendRepository(
                 ),
                 SetOptions.merge()
             ).await()
+            saveSessionLocally(updatedUser)
             updatedUser
         }
     }

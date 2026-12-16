@@ -4,7 +4,6 @@ import com.google.firebase.Timestamp
 import java.security.MessageDigest
 import java.util.Locale
 
-const val ADMIN_EMAIL = "arsohanvai123@gmail.com"
 const val DEFAULT_TRIAL_MINUTES = 20L
 
 data class PlanOption(
@@ -88,6 +87,7 @@ data class AppConfig(
 
 data class UserAccount(
     val uid: String = "",
+    val username: String = "",
     val email: String = "",
     val displayName: String = "",
     val subscriptionStatus: String = "FREE",

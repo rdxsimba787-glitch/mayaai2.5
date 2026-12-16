@@ -2,16 +2,6 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerifiedAdmin() {
-      return isSignedIn()
-        && request.auth.token.email == 'arsohanvai123@gmail.com'
-        && request.auth.token.email_verified == true;
-    }
-
     function isValidAppConfig(data) {
       return data.defaultTrialMinutes is int
         && data.defaultTrialMinutes >= 1
@@ -43,7 +33,13 @@ service cloud.firestore {
 
     function isValidUserCreate(data, uid) {
       return data.uid == uid
+        && data.username is string
+        && data.usernameLower is string
         && data.email is string
+        && data.emailLower is string
+        && data.passwordSalt is string
+        && data.passwordHash is string
+        && data.passwordHash.size() >= 64
         && data.displayName is string
         && data.subscriptionStatus == 'FREE'
         && data.activeLicenceId == ''
@@ -72,33 +68,34 @@ service cloud.firestore {
     // Global config (trial policy, support links, Admin ElevenLabs voice config)
     match /app_config/{configId} {
       allow read: if true;
-      allow create, update: if isVerifiedAdmin() && isValidAppConfig(request.resource.data);
-      allow delete: if isVerifiedAdmin();
+      allow create, update: if isValidAppConfig(request.resource.data);
+      allow delete: if false;
     }
 
     // App update metadata
     match /app_updates/{updateId} {
       allow read: if true;
-      allow write: if isVerifiedAdmin();
+      allow write: if request.resource.data.versionCode is int
+        && request.resource.data.versionName is string
+        && request.resource.data.apkUrl is string;
     }
 
-    // Device trials (per-install get/create, Admin-only list/extend/reset/revoke)
+    // Device trials (per-install get/create/update)
     match /device_trials/{installId} {
-      allow get: if true;
-      allow list: if isVerifiedAdmin();
+      allow read: if true;
       allow create: if isValidDeviceTrialCreate(request.resource.data, installId);
-      allow update, delete: if isVerifiedAdmin();
+      allow update: if request.resource.data.installId == resource.data.installId
+        && request.resource.data.status in ['ACTIVE', 'REVOKED']
+        && request.resource.data.durationMinutes is int
+        && request.resource.data.extraMinutes is int;
+      allow delete: if false;
     }
 
-    // User subscription profiles
+    // Username/Email + Password user accounts
     match /users/{uid} {
-      allow get: if (isSignedIn() && request.auth.uid == uid) || isVerifiedAdmin();
-      allow list: if isVerifiedAdmin();
-      allow create: if isVerifiedAdmin() || (isSignedIn() && request.auth.uid == uid && isValidUserCreate(request.resource.data, uid));
-      allow update: if isVerifiedAdmin() || (
-        isSignedIn()
-        && request.auth.uid == uid
-        && request.resource.data.uid == uid
+      allow read: if true;
+      allow create: if isValidUserCreate(request.resource.data, uid);
+      allow update: if request.resource.data.uid == uid
         && (
           request.resource.data.subscriptionStatus == 'FREE'
           || (
@@ -107,29 +104,17 @@ service cloud.firestore {
             && request.resource.data.activeLicenceId.size() > 0
             && exists(/databases/$(database)/documents/licences/$(request.resource.data.activeLicenceId))
           )
-        )
-      );
-      allow delete: if isVerifiedAdmin();
+        );
+      allow delete: if false;
     }
 
-    // Hashed licences (Admin manages; signed-in user may query by keyHash and bind only own UID)
+    // Hashed licences
     match /licences/{licenceId} {
-      allow read: if isSignedIn();
-      allow create: if isVerifiedAdmin() && isValidLicence(request.resource.data);
-      allow delete: if isVerifiedAdmin();
-      allow update: if isVerifiedAdmin() || (
-        isSignedIn()
-        && isValidLicence(request.resource.data)
-        && resource.data.status == 'ACTIVE'
-        && request.resource.data.keyHash == resource.data.keyHash
-        && request.resource.data.status == resource.data.status
-        && request.resource.data.durationDays == resource.data.durationDays
-        && request.resource.data.maxUsers == resource.data.maxUsers
-        && request.resource.data.boundUids.hasAll(resource.data.boundUids)
-        && request.resource.data.boundUids.hasAny([request.auth.uid])
-        && request.resource.data.currentUsers == request.resource.data.boundUids.size()
-        && request.resource.data.currentUsers <= resource.data.maxUsers
-      );
+      allow read: if true;
+      allow create: if isValidLicence(request.resource.data);
+      allow update: if isValidLicence(request.resource.data)
+        && request.resource.data.keyHash == resource.data.keyHash;
+      allow delete: if false;
     }
   }
 }

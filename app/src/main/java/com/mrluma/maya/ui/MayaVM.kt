@@ -8,10 +8,6 @@ import androidx.core.content.ContextCompat
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import com.mrluma.maya.MayaApp
 import com.mrluma.maya.data.*
 import com.mrluma.maya.service.FloatingService
@@ -54,12 +50,11 @@ class MayaVM(application: Application) : AndroidViewModel(application) {
     val verifyingModels = MutableStateFlow(false)
     val verifyError = MutableStateFlow<String?>(null)
 
-    // ----- V2.5 Subscription, Trial, Auth & App Update State -----
-    private val firebaseReady = FirebaseApp.getApps(application).isNotEmpty()
-    val currentUser = MutableStateFlow<FirebaseUser?>(if (firebaseReady) Firebase.auth.currentUser else null)
+    // ----- V2.5 Subscription, Trial, Auth, Admin Unlock & App Update State -----
+    val isAdminUnlocked = MutableStateFlow(false)
     val appConfig = MutableStateFlow(backend.cachedAppConfig())
     val accessState = MutableStateFlow<AccessState>(AccessState.Unverified)
-    val userAccount = MutableStateFlow<UserAccount?>(null)
+    val userAccount = MutableStateFlow<UserAccount?>(backend.cachedCurrentAccount())
     val trialRemainingSec = MutableStateFlow<Long?>(null)
     val checkingAccess = MutableStateFlow(false)
 
@@ -82,20 +77,10 @@ class MayaVM(application: Application) : AndroidViewModel(application) {
     private var activeDownloadJob: Job? = null
 
     init {
-        if (firebaseReady) {
-            viewModelScope.launch {
-                Firebase.auth.authStateFlow().collect { user ->
-                    currentUser.value = user
-                    if (user != null) {
-                        backend.syncOrFetchUserAccount(user).onSuccess { userAccount.value = it }
-                    } else {
-                        userAccount.value = null
-                    }
-                    refreshAccessState(startTrial = false)
-                }
-            }
-        }
         viewModelScope.launch {
+            backend.refreshCurrentAccount().onSuccess { fresh ->
+                userAccount.value = fresh
+            }
             refreshBootstrapState(startTrial = false)
         }
         // Server-offset authoritative 1-second trial/premium expiration ticker
@@ -224,12 +209,38 @@ class MayaVM(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onGoogleSignedIn(user: FirebaseUser) {
-        currentUser.value = user
-        viewModelScope.launch {
-            backend.syncOrFetchUserAccount(user).onSuccess { userAccount.value = it }
+    fun unlockAdmin(password: String): Boolean {
+        val ok = AuthSecurity.verifyAdminPassword(password)
+        if (ok) isAdminUnlocked.value = true
+        return ok
+    }
+
+    fun lockAdmin() {
+        isAdminUnlocked.value = false
+    }
+
+    suspend fun signUpUser(username: String, email: String, password: String): Result<UserAccount> {
+        val res = backend.signUpUser(username, email, password)
+        res.onSuccess { acct ->
+            userAccount.value = acct
             refreshAccessState(startTrial = false)
         }
+        return res
+    }
+
+    suspend fun loginUser(identifier: String, password: String): Result<UserAccount> {
+        val res = backend.loginUser(identifier, password)
+        res.onSuccess { acct ->
+            userAccount.value = acct
+            refreshAccessState(startTrial = false)
+        }
+        return res
+    }
+
+    fun signOutUser() {
+        backend.signOutUser()
+        userAccount.value = null
+        viewModelScope.launch { refreshAccessState(startTrial = false) }
     }
 
     suspend fun activateLicenceKey(rawKey: String): Result<UserAccount> {
@@ -337,12 +348,14 @@ class MayaVM(application: Application) : AndroidViewModel(application) {
             VoiceManager.St.SPEAKING -> {
                 activeVoiceJob?.cancel()
                 a.ai.cancelActiveStream()
+                a.clearPostSpeechAction()
                 voice.stopSpeaking()
             }
             VoiceManager.St.LISTENING -> voice.cancelListening()
             VoiceManager.St.THINKING -> {
                 activeVoiceJob?.cancel()
                 a.ai.cancelActiveStream()
+                a.clearPostSpeechAction()
                 voice.state.value = VoiceManager.St.IDLE
             }
             VoiceManager.St.IDLE -> startVoiceTurn()
@@ -352,6 +365,7 @@ class MayaVM(application: Application) : AndroidViewModel(application) {
     fun startVoiceTurn() {
         activeVoiceJob?.cancel()
         a.ai.cancelActiveStream()
+        a.clearPostSpeechAction()
         viewModelScope.launch {
             if (!ensureAiAccess()) return@launch
             val lang = prefs.value.g("lang", "bn")
@@ -362,6 +376,7 @@ class MayaVM(application: Application) : AndroidViewModel(application) {
                         voice.state.value = VoiceManager.St.IDLE
                         return@launch
                     }
+                    a.clearPostSpeechAction()
                     val p = prefs.value
                     val autoSpeak = p.gb("auto_speak", true)
                     var firstSentence = true
@@ -380,17 +395,26 @@ class MayaVM(application: Application) : AndroidViewModel(application) {
                     )
                     lastReply.value = reply
                     if (reply.startsWith("⚠")) {
+                        a.clearPostSpeechAction()
                         voice.state.value = VoiceManager.St.IDLE
                         voice.error.value = reply
                         return@launch
                     }
                     if (autoSpeak) {
                         voice.setAllSegmentsQueuedCallback {
-                            if (prefs.value.gb("continuous", false)) startVoiceTurn()
+                            val hadDeferred = a.hasPendingPostSpeechAction()
+                            a.consumePostSpeechAction()
+                            if (!hadDeferred && prefs.value.gb("continuous", false)) startVoiceTurn()
                         }
                     } else {
                         voice.state.value = VoiceManager.St.IDLE
-                        if (prefs.value.gb("continuous", false)) startVoiceTurn()
+                        val hadDeferred = a.hasPendingPostSpeechAction()
+                        if (hadDeferred) {
+                            delay(450L)
+                            a.consumePostSpeechAction()
+                        } else if (prefs.value.gb("continuous", false)) {
+                            startVoiceTurn()
+                        }
                     }
                 }
             }
@@ -453,6 +477,7 @@ class MayaVM(application: Application) : AndroidViewModel(application) {
     fun send(chatId: Long, text: String, image: String? = null, onDone: (String) -> Unit = {}) {
         activeChatJob?.cancel()
         a.ai.cancelActiveStream()
+        a.clearPostSpeechAction()
         streamingChatReply.value = ""
         activeChatJob = viewModelScope.launch {
             if (!ensureAiAccess()) {
@@ -470,6 +495,10 @@ class MayaVM(application: Application) : AndroidViewModel(application) {
             )
             streamingChatReply.value = ""
             onDone(r)
+            if (a.hasPendingPostSpeechAction()) {
+                delay(450L)
+                a.consumePostSpeechAction()
+            }
         }
     }
 

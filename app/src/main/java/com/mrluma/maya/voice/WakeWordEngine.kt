@@ -205,7 +205,7 @@ class WakeWordEngine(
         withContext(Dispatchers.Main) {
             app.voice.listen(
                 l = lang,
-                offlinePreferred = true,
+                offlinePreferred = false,
                 onError = {
                     checkingPhrase = false
                     done.complete(Unit)
@@ -233,8 +233,8 @@ class WakeWordEngine(
 
     companion object {
         private val BUILTIN_ALIASES = listOf(
-            "hey maya", "he maya", "hi maya", "ei maya", "hay maya", "okay maya", "ok maya",
-            "হেই মায়া", "এই মায়া", "হে মায়া", "হাই মায়া", "মায়া"
+            "hey maya", "he maya", "hi maya", "ei maya", "hay maya", "okay maya", "ok maya", "maya",
+            "হেই মায়া", "এই মায়া", "হে মায়া", "হাই মায়া", "ও মায়া", "হ্যালো মায়া", "মায়া", "মায়া"
         )
 
         /**
@@ -251,7 +251,7 @@ class WakeWordEngine(
                 if (low.startsWith("$w ")) return clean.substring(w.length).trim().trimStart(',', ':', ' ')
                 if (low.startsWith("$w,")) return clean.substring(w.length + 1).trim()
                 val idx = low.indexOf(w)
-                if (idx in 0..8) return clean.substring(idx + w.length).trim().trimStart(',', ':', ' ')
+                if (idx in 0..16) return clean.substring(idx + w.length).trim().trimStart(',', ':', ' ')
             }
             return null
         }
