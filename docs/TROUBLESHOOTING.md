@@ -1,0 +1,12 @@
+# Troubleshooting
+- **gradle-wrapper.jar missing**: it is not bundled. `bash termux/setup.sh` creates it, or `gradlew` falls back to `gradle` on PATH (Gradle 8.9).
+- **SDK location not found / android.jar missing**: set `ANDROID_HOME` to an SDK with `platforms/android-34`; or use the GitHub Actions route.
+- **aapt2 daemon error in Termux**: `pkg install aapt2`; build.sh then passes `-Pandroid.aapt2FromMavenOverride`.
+- **Out of memory**: close apps; set `org.gradle.jvmargs=-Xmx1g` in `gradle.properties`.
+- **Kotlin compile error on first build**: this code has never been compiled by its author. Copy the first `e: file:///...` line and fix or ask an AI; errors are usually a missing import or a type mismatch.
+- **"Could not resolve ..."**: no internet or blocked repository; retry.
+- **Voice says nothing / wrong language**: install voice data (Android Settings → Text-to-speech) and the Google speech service; Bengali recognition needs internet.
+- **AI says HTTP 401/403**: wrong key. **404**: wrong model name. **429**: quota reached.
+- **Floating bubble does not show**: allow Display over other apps and the microphone, then Floating Avatar → Start.
+- **Notification messages not captured**: enable Notification access; on some phones also disable battery optimisation for MAYA.
+- **Termux RUN_COMMAND refused**: add `allow-external-apps=true` to `~/.termux/termux.properties`, run `termux-reload-settings`, enable the permission.

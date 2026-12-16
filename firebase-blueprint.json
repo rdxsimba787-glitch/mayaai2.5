@@ -1,0 +1,114 @@
+{
+  "entities": {
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global application configuration controlled by verified Admin, including trial policy, support links, and ElevenLabs voice config.",
+      "type": "object",
+      "properties": {
+        "defaultTrialMinutes": { "type": "integer", "description": "Default free trial minutes" },
+        "trialEnabled": { "type": "boolean", "description": "Whether free trials are enabled" },
+        "whatsappUrl": { "type": "string", "description": "WhatsApp support URL" },
+        "telegramUrl": { "type": "string", "description": "Telegram support URL" },
+        "paymentInstructions": { "type": "string", "description": "Payment instructions" },
+        "supportMessage": { "type": "string", "description": "Extra support note" },
+        "publicReleaseDate": { "type": "string", "description": "Public release date string" },
+        "publicWhatsNew": { "type": "string", "description": "Public release notes override" },
+        "elevenLabsApiKey": { "type": "string", "description": "Admin-configured ElevenLabs API key" },
+        "elevenLabsVoiceId": { "type": "string", "description": "Admin-configured ElevenLabs voice ID" },
+        "elevenLabsVoiceName": { "type": "string", "description": "Admin-configured ElevenLabs display name" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["defaultTrialMinutes", "trialEnabled"]
+    },
+    "AppUpdateInfo": {
+      "title": "AppUpdateInfo",
+      "description": "Published APK update metadata managed by Admin.",
+      "type": "object",
+      "properties": {
+        "versionCode": { "type": "integer" },
+        "versionName": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "releaseNotes": { "type": "string" },
+        "apkUrl": { "type": "string" },
+        "checksumSha256": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "signingCertSha256": { "type": "string" },
+        "mandatory": { "type": "boolean" },
+        "publishedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["versionCode", "versionName", "apkUrl"]
+    },
+    "DeviceTrial": {
+      "title": "DeviceTrial",
+      "description": "Per-install free trial tracking record.",
+      "type": "object",
+      "properties": {
+        "installId": { "type": "string" },
+        "accountUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "REVOKED"] },
+        "trialStart": { "type": "string", "format": "date-time" },
+        "durationMinutes": { "type": "integer" },
+        "extraMinutes": { "type": "integer" }
+      },
+      "required": ["installId", "status", "trialStart", "durationMinutes", "extraMinutes"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "User subscription account linked to Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "subscriptionStatus": { "type": "string", "enum": ["FREE", "PREMIUM"] },
+        "activeLicenceId": { "type": "string" },
+        "activeLicenceName": { "type": "string" },
+        "premiumExpiresAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subscriptionStatus", "premiumExpiresAtMs"]
+    },
+    "LicenceRecord": {
+      "title": "LicenceRecord",
+      "description": "SHA-256 hashed licence key and bound user records.",
+      "type": "object",
+      "properties": {
+        "licenceName": { "type": "string" },
+        "keyHash": { "type": "string" },
+        "keyMasked": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "DISABLED", "REVOKED"] },
+        "currentUsers": { "type": "integer" },
+        "maxUsers": { "type": "integer" },
+        "durationDays": { "type": "integer" },
+        "boundUids": { "type": "array" },
+        "firstActivatedAt": { "type": "string", "format": "date-time" },
+        "expiresAtMs": { "type": "integer" },
+        "createdAtMs": { "type": "integer" }
+      },
+      "required": ["licenceName", "keyHash", "status", "currentUsers", "maxUsers", "durationDays", "boundUids"]
+    }
+  },
+  "firestore": {
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Global Admin-managed app configuration (doc ID: global)."
+    },
+    "/app_updates/{updateId}": {
+      "schema": { "$ref": "#/entities/AppUpdateInfo" },
+      "description": "Published APK update metadata (doc ID: latest)."
+    },
+    "/device_trials/{installId}": {
+      "schema": { "$ref": "#/entities/DeviceTrial" },
+      "description": "Device install free trial records."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Authenticated user account and subscription status."
+    },
+    "/licences/{licenceId}": {
+      "schema": { "$ref": "#/entities/LicenceRecord" },
+      "description": "Hashed premium licence records."
+    }
+  }
+}

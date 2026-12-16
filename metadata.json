@@ -1,0 +1,8 @@
+{
+  "name": "MAYA AI",
+  "description": "Native Android AI assistant with voice, chat, camera vision, screen scan, and automation tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">MAYA AI</string>
+    <string name="accessibility_description">MAYA AI uses this service only after you enable it. It can read visible button labels, scroll and go Home when you ask. It never reads password fields.</string>
+    <string name="floating_title">MAYA AI V2.5</string>
+    <string name="floating_listening_fmt">Listening… %1$s</string>
+    <string name="floating_confirm_fmt">Confirm: %1$s</string>
+    <string name="floating_btn_speak">Speak</string>
+    <string name="floating_btn_stop">Stop</string>
+    <string name="floating_btn_screen">Screen</string>
+    <string name="floating_btn_app">App</string>
+    <string name="floating_btn_hide">Hide</string>
+    <string name="floating_btn_quit">Quit</string>
+    <string name="floating_btn_confirm">Confirm</string>
+    <string name="floating_btn_cancel">Cancel</string>
+    <string name="boot_resume_title">MAYA Global Assistant</string>
+    <string name="boot_resume_body">Device restarted. Tap to resume hands-free voice listening.</string>
+    <string name="boot_resume_action">Resume Voice</string>
+</resources>
